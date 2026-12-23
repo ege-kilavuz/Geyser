@@ -71,7 +71,13 @@ This fork adds a runtime custom-content refresh path used by Twilight:
   properties, and resource packs with their sounds, textures, models and fonts.
 - Not supported by a refresh: non-vanilla Java item or block registry IDs and non-vanilla block
   state registrations. These fail the candidate build without replacing the active generation.
-- Staged pack snapshots are cleaned up after they are no longer pinned by any session.
+- `refreshCustomContent(Set<CustomContentScope>)` rebuilds only the requested scopes (`RESOURCE_PACKS`,
+  `SKULLS`, `BLOCKS`, `ITEMS`, `ENTITIES`) with their dependencies and reuses the rest of the active
+  generation, so a texture-only or entity-only change does not rebuild item mappings or pack snapshots.
+- Connected sessions whose client-visible startup content is unchanged are switched to the published
+  generation in place; `customContentStale(GeyserConnection)` reports the sessions that need a reconnect.
+- Staged pack snapshots are cleaned up after they are no longer pinned by any session or referenced by
+  the active generation.
 
 Build the Spigot plugin from this branch with:
 
