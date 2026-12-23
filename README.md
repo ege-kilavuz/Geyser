@@ -62,10 +62,10 @@ This fork adds a runtime custom-content refresh path used by Twilight:
   Bedrock-facing custom content into a staged generation and, on success, publishes it atomically.
   Concurrent refresh requests are serialized; a failed build or validation leaves the active
   generation untouched and completes the future exceptionally.
-- Every Bedrock session pins the generation it captured at login. Existing sessions keep their
-  pinned generation and are not changed in place; sessions joining or reconnecting afterwards
-  receive the newly published content. Callers that want existing sessions updated should
-  disconnect them so they reconnect.
+- Every Bedrock session pins the generation it captured at login. Sessions joining or reconnecting
+  afterwards receive the newly published content; connected sessions that are compatible with the
+  new generation are migrated in place (see below), and only sessions whose client-visible content
+  changed keep their pinned generation and need a reconnect.
 - Refreshed catalogs: custom items and vanilla item overrides (all supported Bedrock protocol
   versions), custom blocks and block items, custom skulls, custom entity definitions and
   properties, and resource packs with their sounds, textures, models and fonts.
@@ -77,8 +77,11 @@ This fork adds a runtime custom-content refresh path used by Twilight:
 - Connected sessions are compared only for their own Bedrock protocol: when the item/block mappings,
   tags, entity identifiers/properties and resource pack UUID+version for that protocol are unchanged,
   the session switches to the published generation on its event loop together with its pinned
-  mappings (no reconnect and no chat notice); `customContentStale(GeyserConnection)` reports only the
-  sessions that need a reconnect because their client-visible content changed.
+  mappings (no reconnect and no chat notice). If only the resource pack changed for a connected,
+  playing session, its generation is switched and the new pack is re-offered mid-session
+  (`UpstreamPacketHandler.updateResourcePacks()`), so the client downloads and applies it without a
+  reconnect. `customContentStale(GeyserConnection)` reports only the sessions that need a reconnect
+  because their client-visible mappings or entity data changed.
 - Staged pack snapshots are cleaned up after they are no longer pinned by any session or referenced by
   the active generation.
 
