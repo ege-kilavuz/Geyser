@@ -799,12 +799,25 @@ public class GeyserImpl implements GeyserApi, EventRegistrar {
 
     @Override
     public CompletableFuture<Void> refreshCustomContent() {
-        return customContentManager.refresh();
+        return customContentManager.refresh(java.util.Set.of(org.geysermc.geyser.api.util.CustomContentScope.ALL),
+            org.geysermc.geyser.api.util.CustomContentUpdatePolicy.NEW_SESSIONS_ONLY);
     }
 
     @Override
     public CompletableFuture<Void> refreshCustomContent(java.util.Set<org.geysermc.geyser.api.util.CustomContentScope> scopes) {
-        return customContentManager.refresh(scopes);
+        return customContentManager.refresh(scopes, org.geysermc.geyser.api.util.CustomContentUpdatePolicy.NEW_SESSIONS_ONLY);
+    }
+
+    @Override
+    public CompletableFuture<Void> refreshCustomContent(java.util.Set<org.geysermc.geyser.api.util.CustomContentScope> scopes,
+                                                       org.geysermc.geyser.api.util.CustomContentUpdatePolicy policy) {
+        return customContentManager.refresh(scopes, policy);
+    }
+
+    @Override
+    public boolean updateCustomContent(org.geysermc.geyser.api.connection.GeyserConnection connection) {
+        return connection instanceof org.geysermc.geyser.session.GeyserSession session
+            && customContentManager.updateSession(session);
     }
 
     @Override

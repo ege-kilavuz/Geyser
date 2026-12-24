@@ -410,6 +410,74 @@ class CustomContentManagerTest {
         assertFalse(manager.isStale(session), "the migrated session received the new pack without reconnecting");
     }
 
+    @Test
+    void updateSessionAppliesCompatibleSessionsAndRefusesIncompatibleOnes() throws Exception {
+        BlockMappings blocks = mock(BlockMappings.class);
+        BlockMappings rebuiltBlocks = mock(BlockMappings.class);
+        ItemMappings items = mock(ItemMappings.class);
+        Int2ObjectOpenHashMap<BlockMappings> blockMap = new Int2ObjectOpenHashMap<>();
+        blockMap.put(2259, blocks);
+        Int2ObjectOpenHashMap<ItemMappings> itemMap = new Int2ObjectOpenHashMap<>();
+        itemMap.put(2259, items);
+        NbtMap identifiers = NbtMap.builder().putString("format_version", "1.19.0").build();
+        NbtMap properties = NbtMap.builder().putString("type", "minecraft:cow").build();
+        CustomContentGeneration old = new CustomContentGeneration(
+            1, blockMap, itemMap, new Int2ObjectOpenHashMap<>(), new CustomBlockData[0],
+            new Int2ObjectOpenHashMap<>(), Map.of(), Map.of(), new BitSet(),
+            Map.of(), identifiers, Set.of(properties), Map.of(), Map.of(), Set.of(1L));
+        CustomContentGeneration compatible = new CustomContentGeneration(
+            2, blockMap, itemMap, new Int2ObjectOpenHashMap<>(), new CustomBlockData[0],
+            new Int2ObjectOpenHashMap<>(), Map.of(), Map.of(), new BitSet(),
+            Map.of(), identifiers.toBuilder().build(), Set.of(properties), Map.of(), Map.of(), Set.of(2L));
+        Int2ObjectOpenHashMap<BlockMappings> rebuiltBlockMap = new Int2ObjectOpenHashMap<>();
+        rebuiltBlockMap.put(2259, rebuiltBlocks);
+        CustomContentGeneration incompatible = new CustomContentGeneration(
+            3, rebuiltBlockMap, itemMap, new Int2ObjectOpenHashMap<>(), new CustomBlockData[0],
+            new Int2ObjectOpenHashMap<>(), Map.of(), Map.of(), new BitSet(),
+            Map.of(), identifiers, Set.of(properties), Map.of(), Map.of(), Set.of(3L));
+
+        GeyserSession session = mock(GeyserSession.class);
+        org.geysermc.geyser.session.UpstreamSession upstream = mock(org.geysermc.geyser.session.UpstreamSession.class);
+        AtomicReference<CustomContentGeneration> pinned = new AtomicReference<>(old);
+        when(session.getContentGeneration()).thenAnswer(invocation -> pinned.get());
+        org.mockito.Mockito.doAnswer(invocation -> {
+            pinned.set(invocation.getArgument(0));
+            return null;
+        }).when(session).setContentGeneration(org.mockito.ArgumentMatchers.any(CustomContentGeneration.class));
+        when(session.getUpstream()).thenReturn(upstream);
+        when(upstream.getProtocolVersion()).thenReturn(2259);
+        AtomicReference<Runnable> scheduled = new AtomicReference<>();
+        org.mockito.Mockito.doAnswer(invocation -> {
+            scheduled.set(invocation.getArgument(0));
+            return null;
+        }).when(session).executeInEventLoop(org.mockito.ArgumentMatchers.any(Runnable.class));
+
+        CustomContentManager manager = new CustomContentManager(
+            id -> old,
+            (id, scopes, previous) -> compatible
+        );
+        manager.initialize();
+        java.lang.reflect.Field activeField = CustomContentManager.class.getDeclaredField("active");
+        activeField.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        AtomicReference<CustomContentGeneration> active =
+                (AtomicReference<CustomContentGeneration>) activeField.get(manager);
+
+        active.set(incompatible);
+        assertFalse(manager.updateSession(session), "a session with rebuilt mappings must reconnect");
+        assertTrue(manager.isStale(session));
+
+        active.set(compatible);
+        assertTrue(manager.updateSession(session), "a compatible session is scheduled to update in place");
+        assertTrue(scheduled.get() != null, "the update runs on the session event loop");
+        scheduled.get().run();
+        org.mockito.Mockito.verify(session).setBlockMappings(blocks);
+        org.mockito.Mockito.verify(session).setItemMappings(items);
+        assertEquals(compatible, pinned.get());
+        assertTrue(manager.updateSession(session), "a session on the published generation is already up to date");
+        assertFalse(manager.isStale(session));
+    }
+
     private static CustomContentGeneration generation(long id) {
         return new CustomContentGeneration(
             id,

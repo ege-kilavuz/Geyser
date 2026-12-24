@@ -28,6 +28,7 @@ package org.geysermc.geyser.registry;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.geysermc.geyser.GeyserImpl;
 import org.geysermc.geyser.api.util.CustomContentScope;
+import org.geysermc.geyser.api.util.CustomContentUpdatePolicy;
 import org.geysermc.geyser.session.GeyserSession;
 
 import java.util.Collection;
@@ -89,25 +90,37 @@ public final class CustomContentManager {
     }
 
     public CompletableFuture<Void> refresh() {
-        return refresh(Set.of(CustomContentScope.ALL));
+        return refresh(Set.of(CustomContentScope.ALL), CustomContentUpdatePolicy.NEW_SESSIONS_ONLY);
+    }
+
+    public CompletableFuture<Void> refresh(Set<CustomContentScope> requested) {
+        return refresh(requested, CustomContentUpdatePolicy.NEW_SESSIONS_ONLY);
     }
 
     /**
      * Rebuilds only {@code requested} scopes (with their dependencies) and reuses the rest of the active
-     * generation. Calls are serialized; the rebuild runs asynchronously off the caller's thread.
+     * generation. Calls are serialized; the rebuild runs asynchronously off the caller's thread. Connected
+     * sessions are only updated when {@code policy} is
+     * {@link CustomContentUpdatePolicy#UPDATE_COMPATIBLE_SESSIONS}; otherwise callers update them with
+     * {@link #updateSession(GeyserSession)}.
      */
-    public synchronized CompletableFuture<Void> refresh(Set<CustomContentScope> requested) {
+    public synchronized CompletableFuture<Void> refresh(Set<CustomContentScope> requested,
+                                                        CustomContentUpdatePolicy policy) {
         if (active.get() == null) {
             return CompletableFuture.failedFuture(new IllegalStateException("Custom content has not been initialized yet"));
         }
         final Set<CustomContentScope> scopes = CustomContentGenerationFactory.normalize(requested);
+        final CustomContentUpdatePolicy updatePolicy = policy == null
+            ? CustomContentUpdatePolicy.NEW_SESSIONS_ONLY : policy;
         long candidateId = ++generationId;
         CompletableFuture<Void> operation = refreshTail.handle((ignored, failure) -> null)
             .thenRunAsync(() -> {
                 CustomContentGeneration previous = active.get();
                 CustomContentGeneration next = refreshGenerationFactory.build(candidateId, scopes, previous);
                 active.set(next);
-                migrateCompatibleSessions(next);
+                if (updatePolicy == CustomContentUpdatePolicy.UPDATE_COMPATIBLE_SESSIONS) {
+                    migrateCompatibleSessions(next);
+                }
                 cleanupUnreferencedGenerations();
                 // Existing sessions may disconnect shortly after publication (clients are asked to reconnect).
                 CompletableFuture.delayedExecutor(30, TimeUnit.SECONDS).execute(this::cleanupUnreferencedGenerations);
@@ -145,37 +158,67 @@ public final class CustomContentManager {
     int migrateSessions(List<GeyserSession> sessions, CustomContentGeneration published) {
         int migrated = 0;
         for (GeyserSession session : sessions) {
-            if (session.isClosed()) continue;
-            CustomContentGeneration pinned;
-            try {
-                pinned = session.getContentGeneration();
-            } catch (RuntimeException | LinkageError unavailable) {
-                continue;
-            }
-            if (pinned == null || pinned == published || pinned.id() == published.id()) continue;
-            int protocol = protocolOf(session);
-            boolean contentCompatible = protocol < 0
-                    ? published.compatibleForMigration(pinned)
-                    : published.contentCompatibleForSession(pinned, protocol);
-            if (!contentCompatible) continue;
-            boolean packsChanged = !published.resourcePacksMatch(pinned);
-            if (packsChanged && !canUpdateResourcePacks(session)) continue;
-            Runnable apply = () -> migrateSession(session, published, protocol);
-            try {
-                session.executeInEventLoop(apply);
+            if (scheduleSessionUpdate(session, published)) {
                 migrated++;
-            } catch (RuntimeException | LinkageError unavailable) {
-                // The session event loop is gone; apply directly if the session is still open.
-                try {
-                    apply.run();
-                    migrated++;
-                } catch (RuntimeException | LinkageError ignored) {
-                    // Leave the session on its pinned generation; it is treated as stale.
-                }
             }
         }
         lastMigratedGeneration = published.id();
         return migrated;
+    }
+
+    /**
+     * Moves one connected session to the currently published generation when it is compatible, without
+     * reconnecting it. A resource-pack-only change re-offers the new pack mid-session.
+     *
+     * @return true when the session already is, or has been scheduled to move to, the published
+     * generation; false when it cannot be updated in place
+     */
+    public boolean updateSession(GeyserSession session) {
+        CustomContentGeneration published = active.get();
+        if (published == null || session == null) return false;
+        try {
+            if (session.isClosed()) return false;
+            CustomContentGeneration pinned = session.getContentGeneration();
+            if (pinned == published || (pinned != null && pinned.id() == published.id())) {
+                return true;
+            }
+        } catch (RuntimeException | LinkageError unavailable) {
+            return false;
+        }
+        return scheduleSessionUpdate(session, published);
+    }
+
+    private boolean scheduleSessionUpdate(GeyserSession session, CustomContentGeneration published) {
+        if (session == null) return false;
+        if (session.isClosed()) return false;
+        CustomContentGeneration pinned;
+        try {
+            pinned = session.getContentGeneration();
+        } catch (RuntimeException | LinkageError unavailable) {
+            return false;
+        }
+        if (pinned == null || pinned == published || pinned.id() == published.id()) return false;
+        int protocol = protocolOf(session);
+        boolean contentCompatible = protocol < 0
+                ? published.compatibleForMigration(pinned)
+                : published.contentCompatibleForSession(pinned, protocol);
+        if (!contentCompatible) return false;
+        boolean packsChanged = !published.resourcePacksMatch(pinned);
+        if (packsChanged && !canUpdateResourcePacks(session)) return false;
+        Runnable apply = () -> migrateSession(session, published, protocol);
+        try {
+            session.executeInEventLoop(apply);
+            return true;
+        } catch (RuntimeException | LinkageError unavailable) {
+            // The session event loop is gone; apply directly if the session is still open.
+            try {
+                apply.run();
+                return true;
+            } catch (RuntimeException | LinkageError ignored) {
+                // Leave the session on its pinned generation; it is treated as stale.
+                return false;
+            }
+        }
     }
 
     void migrateSession(GeyserSession session, CustomContentGeneration published, int protocol) {

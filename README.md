@@ -74,6 +74,11 @@ This fork adds a runtime custom-content refresh path used by Twilight:
 - `refreshCustomContent(Set<CustomContentScope>)` rebuilds only the requested scopes (`RESOURCE_PACKS`,
   `SKULLS`, `BLOCKS`, `ITEMS`, `ENTITIES`) with their dependencies and reuses the rest of the active
   generation, so a texture-only or entity-only change does not rebuild item mappings or pack snapshots.
+- `refreshCustomContent()` and its scoped overload only publish for new and reconnecting sessions
+  (`CustomContentUpdatePolicy.NEW_SESSIONS_ONLY`). Callers choose connected-session handling explicitly:
+  `refreshCustomContent(Set<CustomContentScope>, CustomContentUpdatePolicy)` with
+  `UPDATE_COMPATIBLE_SESSIONS` updates compatible sessions as part of publication, and
+  `updateCustomContent(GeyserConnection)` updates one connection later.
 - Connected sessions are compared only for their own Bedrock protocol: when the item/block mappings,
   tags, entity identifiers/properties and resource pack UUID+version for that protocol are unchanged,
   the session switches to the published generation on its event loop together with its pinned
