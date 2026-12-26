@@ -35,6 +35,7 @@ import org.geysermc.geyser.api.event.EventRegistrar;
 import org.geysermc.geyser.api.extension.ExtensionManager;
 import org.geysermc.geyser.api.network.BedrockListener;
 import org.geysermc.geyser.api.network.RemoteServer;
+import org.geysermc.geyser.api.util.CustomContentScope;
 import org.geysermc.geyser.api.util.MinecraftVersion;
 import org.geysermc.geyser.api.util.PlatformType;
 import org.jetbrains.annotations.ApiStatus;
@@ -42,7 +43,9 @@ import org.jspecify.annotations.Nullable;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 
 /**
  * Represents the API used in Geyser.
@@ -121,6 +124,58 @@ public interface GeyserApi extends GeyserApiBase {
      * @return the path to the Geyser packs directory
      */
     Path packDirectory();
+
+    /**
+     * Rebuilds the supported custom Bedrock content and resource-pack catalogs without restarting Geyser.
+     * Calls are serialized and candidate construction runs asynchronously. The normal startup event sequence
+     * remains unchanged; this method re-invokes the custom-content and resource-pack registration callbacks
+     * against an unpublished staging generation. Callbacks must be safe to run more than once, register through
+     * the event APIs, and must not mutate active Geyser registries directly.
+     *
+     * <p>On successful completion, the complete pack and catalog generation is atomically published for
+     * new and reconnecting Bedrock sessions. Already connected sessions keep the generation they captured
+     * at login; callers that need them to receive the new content can check
+     * {@link #customContentStale(GeyserConnection)} and reconnect (or transfer) those connections.
+     * Completion does not indicate that a client has accepted or downloaded any resource pack.</p>
+     *
+     * <p>Refresh currently supports vanilla-based custom items, vanilla-state custom blocks and their item
+     * forms, custom skulls, custom entity definitions/properties, and resource packs (including their sounds,
+     * textures, models and fonts). Refreshes requiring non-vanilla Java item or block registry IDs fail
+     * without replacing the active generation.</p>
+     *
+     * @return a future completed after publication, or exceptionally if candidate construction or validation fails
+     */
+    CompletableFuture<Void> refreshCustomContent();
+
+    /**
+     * Like {@link #refreshCustomContent()}, but only rebuilds the requested {@link CustomContentScope scopes}
+     * and reuses the rest of the active generation. Dependency scopes are added automatically; an empty set
+     * or a set containing {@link CustomContentScope#ALL} rebuilds everything. Already connected sessions keep
+     * the generation they captured at login.
+     *
+     * <p>Use this when only part of the custom content changed: for example an entity-only change does not
+     * rebuild item mappings or resource pack snapshots, and a resource-pack-only change only re-snapshots the
+     * packs.</p>
+     *
+     * @param scopes the changed scopes
+     * @return a future completed after publication, or exceptionally if candidate construction or validation fails
+     */
+    default CompletableFuture<Void> refreshCustomContent(Set<CustomContentScope> scopes) {
+        return refreshCustomContent();
+    }
+
+    /**
+     * Whether the given connection still uses an older custom-content generation and needs a reconnect
+     * to receive the currently published content. Bedrock clients learn items, blocks, entity definitions
+     * and resource packs at login, so a session that was connected before a refresh keeps that content
+     * until it reconnects.
+     *
+     * @param connection the connection to check
+     * @return true when the connection should reconnect to receive the published content
+     */
+    default boolean customContentStale(GeyserConnection connection) {
+        return false;
+    }
 
     /**
      * Gets {@link PlatformType} the extension is running on

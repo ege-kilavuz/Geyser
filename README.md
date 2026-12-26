@@ -6,6 +6,15 @@
 
 Geyser is a bridge between Minecraft: Bedrock Edition and Minecraft: Java Edition, closing the gap from those wanting to play true cross-platform.
 
+> **Twilight fork (modified):** This repository is a modified fork of Geyser maintained by
+> [ege-kilavuz](https://github.com/ege-kilavuz) for the [Twilight](https://github.com/siberanka/Twilight)
+> project. It adds an optional `GeyserApi#refreshCustomContent()` API that lets Twilight publish new
+> custom items, custom blocks, skulls, custom entity definitions and properties, and resource packs
+> (including their sounds, textures, models and fonts) to new and reconnecting Bedrock sessions without
+> restarting Geyser. Upstream Geyser behaviour is unchanged; plugins that do not call the new API are
+> unaffected. See [Twilight fork changes](#twilight-fork-changes) below. This fork is not affiliated with
+> or endorsed by GeyserMC.
+
 Geyser is an [Open Collaboration](https://opencollaboration.dev/) project.
 
 ## What is Geyser?
@@ -43,6 +52,44 @@ There are a few things Geyser is unable to support due to various differences be
 1. Clone the repo to your computer
 2. Navigate to the Geyser root directory and run `git submodule update --init --recursive`. This command downloads all the needed submodules for Geyser and is a crucial step in this process.
 3. Run `gradlew build` and locate to `bootstrap/build` folder.
+
+
+## Twilight fork changes
+
+This fork adds a runtime custom-content refresh path used by Twilight:
+
+- `GeyserApi#refreshCustomContent()` returns a `CompletableFuture<Void>` that rebuilds the
+  Bedrock-facing custom content into a staged generation and, on success, publishes it atomically.
+  Concurrent refresh requests are serialized; a failed build or validation leaves the active
+  generation untouched and completes the future exceptionally.
+- `refreshCustomContent(Set<CustomContentScope>)` rebuilds only the requested scopes (`RESOURCE_PACKS`,
+  `SKULLS`, `BLOCKS`, `ITEMS`, `ENTITIES`) with their dependencies and reuses the rest of the active
+  generation, so a texture-only or entity-only change does not rebuild item mappings or pack snapshots.
+- Refreshed catalogs: custom items and vanilla item overrides (all supported Bedrock protocol
+  versions), custom blocks and block items, custom skulls, custom entity definitions and
+  properties, and resource packs with their sounds, textures, models and fonts.
+- Not supported by a refresh: non-vanilla Java item or block registry IDs and non-vanilla block
+  state registrations. These fail the candidate build without replacing the active generation.
+- Every Bedrock session pins the generation it captured at login. Sessions joining or reconnecting
+  afterwards receive the newly published content; already connected sessions keep their pinned
+  generation and need a reconnect (or a Bedrock transfer) to receive it.
+- `customContentStale(GeyserConnection)` reports whether a connection still uses an older generation,
+  so callers can notify, disconnect or transfer those connections.
+- Staged pack snapshots are cleaned up after they are no longer pinned by any session or referenced by
+  the active generation.
+
+Build the Spigot plugin from this branch with:
+
+```
+git submodule update --init --recursive
+gradlew :spigot:shadowJar
+```
+
+The output is `bootstrap/spigot/build/libs/Geyser-Spigot.jar`. On upstream Geyser, Twilight's
+integration is absent and Twilight keeps its normal restart behaviour.
+
+This fork remains licensed under the MIT License. Geyser is Copyright (c) 2019-2026 GeyserMC
+and contributors; see [LICENSE](LICENSE). The original README and project links are kept below.
 
 ## Contributing
 Any contributions are appreciated. Please feel free to reach out to us on [Discord](https://discord.gg/geysermc) if

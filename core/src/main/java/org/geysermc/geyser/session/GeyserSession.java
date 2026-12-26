@@ -171,6 +171,7 @@ import org.geysermc.geyser.level.gamerule.GameRuleHandler;
 import org.geysermc.geyser.level.physics.CollisionManager;
 import org.geysermc.geyser.network.GeyserNetwork;
 import org.geysermc.geyser.network.java.LocalSession;
+import org.geysermc.geyser.registry.CustomContentGeneration;
 import org.geysermc.geyser.registry.Registries;
 import org.geysermc.geyser.registry.java.JavaRegistries;
 import org.geysermc.geyser.registry.java.JavaRegistryProvider;
@@ -434,6 +435,12 @@ public class GeyserSession implements GeyserConnection, GeyserCommandSource, Jav
      */
     @Setter
     private ItemMappings itemMappings;
+
+    /**
+     * The immutable custom-content generation selected for this connection.
+     */
+    @Setter
+    private CustomContentGeneration contentGeneration;
 
     /**
      * A map of Vector3i positions to Java entities.
@@ -1008,7 +1015,9 @@ public class GeyserSession implements GeyserConnection, GeyserCommandSource, Jav
         upstream.sendPacket(biomeDefinitionListPacket);
 
         AvailableEntityIdentifiersPacket entityPacket = new AvailableEntityIdentifiersPacket();
-        entityPacket.setIdentifiers(Registries.BEDROCK_ENTITY_IDENTIFIERS.get());
+        entityPacket.setIdentifiers(contentGeneration == null
+            ? Registries.BEDROCK_ENTITY_IDENTIFIERS.get()
+            : contentGeneration.entityIdentifiers());
         upstream.sendPacket(entityPacket);
 
         SessionDefineCameraPresetsEventImpl cameraPresetsEvent = new SessionDefineCameraPresetsEventImpl(this);
@@ -2236,7 +2245,10 @@ public class GeyserSession implements GeyserConnection, GeyserCommandSource, Jav
     }
 
     private void syncEntityProperties() {
-        for (NbtMap nbtMap : Registries.BEDROCK_ENTITY_PROPERTIES.get()) {
+        var properties = contentGeneration == null
+            ? Registries.BEDROCK_ENTITY_PROPERTIES.get()
+            : contentGeneration.entityProperties();
+        for (NbtMap nbtMap : properties) {
             SyncEntityPropertyPacket syncEntityPropertyPacket = new SyncEntityPropertyPacket();
             syncEntityPropertyPacket.setData(nbtMap);
             upstream.sendPacket(syncEntityPropertyPacket);
